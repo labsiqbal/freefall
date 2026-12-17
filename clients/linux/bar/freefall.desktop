@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Application
+Name=Freefall
+Comment=Ask about your screen from the floating bar
+Comment[id]=Tanyakan isi layar lewat bilah mengambang
+Exec=freefall-bar
+Icon=freefall-bar
+Terminal=false
+Categories=Utility;
+Keywords=Freefall;assistant;AI;
+Keywords[id]=Freefall;asisten;AI;
+Actions=Demo;
+
+[Desktop Action Demo]
+Name=Try offline demo
+Name[id]=Coba demo offline
+Exec=freefall-bar --demo

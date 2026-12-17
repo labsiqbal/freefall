@@ -1,0 +1,6 @@
+<RCC><qresource prefix="/">
+    <file>Main.qml</file>
+    <file>Glyph.qml</file>
+    <file>id.json</file>
+    <file alias="freefall.svg">../../packaging/freefall.svg</file>
+</qresource></RCC>

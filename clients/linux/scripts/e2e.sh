@@ -40,17 +40,29 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Xvfb selects an unused display and writes the number once it is ready.
-Xvfb -displayfd 3 -screen 0 1280x800x24 -nolisten tcp +extension COMPOSITE +extension RANDR \
-  3>"$SCRATCH/display" >"$SCRATCH/xvfb.log" 2>&1 &
+# Keep accessibility sockets and GTK fixtures out of the desktop session.
+unset DISPLAY WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE AT_SPI_BUS_ADDRESS XAUTHORITY
+export XDG_RUNTIME_DIR="$SCRATCH/runtime" XDG_SESSION_TYPE=x11 GDK_BACKEND=x11
+export ATSPI_DBUS_IMPLEMENTATION=dbus-daemon GIO_USE_VFS=local GSETTINGS_BACKEND=memory
+mkdir -m 700 "$XDG_RUNTIME_DIR"
+
+# -displayfd can reuse an active Xwayland display that only has filesystem
+# sockets. Pick a high number, skip occupied paths and verify our own PID.
+DISPLAY_NUM=$((100 + RANDOM % 9000))
+while [[ -e /tmp/.X$DISPLAY_NUM-lock || -e /tmp/.X11-unix/X$DISPLAY_NUM ]]; do
+  DISPLAY_NUM=$((DISPLAY_NUM + 1))
+done
+Xvfb ":$DISPLAY_NUM" -screen 0 1280x800x24 -nolisten tcp +extension COMPOSITE +extension RANDR \
+  >"$SCRATCH/xvfb.log" 2>&1 &
 PIDS+=($!)
 for _ in $(seq 100); do
-  [ -s "$SCRATCH/display" ] && break
+  [ -S "/tmp/.X11-unix/X$DISPLAY_NUM" ] && break
   kill -0 "${PIDS[0]}" 2>/dev/null || break
   sleep 0.05
 done
-if ! read -r DISPLAY_NUM <"$SCRATCH/display" || [[ ! "$DISPLAY_NUM" =~ ^[0-9]+$ ]]; then
-  echo "Xvfb did not report a display" >&2
+if [[ ! -S /tmp/.X11-unix/X$DISPLAY_NUM ]] || ! kill -0 "${PIDS[0]}" 2>/dev/null ||
+   ! read -r owner <"/tmp/.X$DISPLAY_NUM-lock" || [[ "$owner" != "${PIDS[0]}" ]]; then
+  echo "Failed to start a private Xvfb display" >&2
   cat "$SCRATCH/xvfb.log" >&2
   exit 1
 fi

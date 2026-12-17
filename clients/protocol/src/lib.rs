@@ -428,6 +428,26 @@ pub struct TaskUpdated {
     pub task_id: Value,
     pub state: String,
     pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+    /// Protocol v1 allows either a single string or an array in creation order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<Value>,
+}
+
+impl TaskUpdated {
+    /// The planner appends its summary last. Never substitute earlier working
+    /// notes, a stopped task's error, or a model-created subtask's result.
+    pub fn final_summary(&self) -> Option<&str> {
+        if self.state != "done" || self.origin.as_deref() != Some("user") {
+            return None;
+        }
+        let note = match self.notes.as_ref()? {
+            Value::Array(notes) => notes.last()?,
+            value => value,
+        };
+        note.as_str().map(str::trim).filter(|text| !text.is_empty())
+    }
 }
 
 /// A decoded brain event. Events this skeleton does not act on stay `Other`.
@@ -508,6 +528,23 @@ mod tests {
         assert_eq!(platform_of("freefall-test/0.1"), None);
         assert_eq!(platform_of("freefall-windows-evil/0.1"), None);
         assert!(PLATFORMS.contains(&"windows"));
+    }
+
+    #[test]
+    fn only_a_completed_user_task_can_supply_a_reply() {
+        let mut task: TaskUpdated = serde_json::from_value(serde_json::json!({
+            "task_id": 1, "title": "test", "state": "done"
+        }))
+        .unwrap();
+        assert_eq!(task.final_summary(), None);
+        task.notes = Some(serde_json::json!(["private", "  response\n"]));
+        assert_eq!(task.final_summary(), None);
+        task.origin = Some("model".into());
+        assert_eq!(task.final_summary(), None);
+        task.origin = Some("user".into());
+        assert_eq!(task.final_summary(), Some("response"));
+        task.state = "stopped".into();
+        assert_eq!(task.final_summary(), None);
     }
 
     #[test]

@@ -1,0 +1,11 @@
+QT += core gui network qml quick quickcontrols2
+QML_IMPORT_NAME = Freefall
+QML_IMPORT_VERSION = 1.0
+CONFIG += qmltypes c++17 release
+TARGET = freefall-bar
+TEMPLATE = app
+LIBS += -lLayerShellQtInterface
+SOURCES += src/main.cpp src/session.cpp src/desktop.cpp
+HEADERS += src/session.h src/desktop.h
+RESOURCES += src/resources.qrc
+INCLUDEPATH += src

@@ -1,0 +1,27 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+icons="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps"
+state="${XDG_STATE_HOME:-$HOME/.local/state}/freefall-bar"
+bin="$HOME/.local/bin"
+if [ ! -x "$bin/freefall" ] && ! command -v freefall >/dev/null; then
+    echo 'Install the official Linux AppImage as ~/.local/bin/freefall first.' >&2
+    exit 1
+fi
+bin/build
+desktop-file-validate freefall.desktop
+mkdir -p "$bin" "$apps" "$icons" "$state"
+if [ -f "$apps/freefall.desktop" ] && ! grep -qx 'Exec=freefall-bar' "$apps/freefall.desktop"; then
+    if [ -f "$state/previous.desktop" ] && ! cmp -s "$state/previous.desktop" "$apps/freefall.desktop"; then
+        echo "The launcher changed outside Freefall. Saved copy in $state/previous.desktop" >&2
+        exit 1
+    fi
+    cp "$apps/freefall.desktop" "$state/previous.desktop"
+fi
+install -m 755 build/freefall-bar-client "$bin/freefall-bar-client"
+install -m 755 build/freefall-bar "$bin/freefall-bar"
+install -m 644 ../packaging/freefall.svg "$icons/freefall-bar.svg"
+install -m 644 freefall.desktop "$apps/freefall.desktop"
+update-desktop-database "$apps"
+echo "Installed $bin/freefall-bar"

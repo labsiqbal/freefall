@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
+mkdir -p "$root/build"
+clients=$(CDPATH='' cd -- "$root/../.." && pwd)
+cargo build --locked --release --manifest-path "$clients/Cargo.toml" \
+    --target-dir "$clients/target" -p freefall-linux --features pipewire
+install -m 755 "$clients/target/release/freefall-linux" "$root/build/freefall-bar-client"
+cd "$root/build"
+qmake6 "$root/freefall-bar.pro"
+make -s -j3
+printf 'Built %s/build/freefall-bar\n' "$root"
