@@ -22,7 +22,7 @@ class Session final : public QObject {
 public:
     enum Phase { Idle, Preparing, Consent, Running, Answer, Error, PortalTimeout, RestartingPortal };
     Q_ENUM(Phase)
-    explicit Session(const QString &appImage, const QString &portalControl = {});
+    Session(const QString &appImage, const QString &linuxClient, const QString &portalControl = {});
     ~Session() override;
 
     Phase phase() const { return state; }
@@ -47,7 +47,7 @@ private:
     void finish(Phase phase, const QString &message = {});
     void update(Phase phase);
 
-    QString executable, control, prompt, mode, url;
+    QString executable, clientPath, control, prompt, mode, url;
     std::unique_ptr<QTemporaryDir> home;
     QProcess brain, client, restart;
     QTimer retry, deadline;

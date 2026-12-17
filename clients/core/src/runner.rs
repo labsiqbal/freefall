@@ -270,7 +270,13 @@ pub fn run_with_output(
     }
     c.send_text(text)?;
     let start = Instant::now();
-    let outcome = wait_for_task(&mut c, Duration::from_secs(a.seconds), || start.elapsed());
+    // The Linux bar runs a fresh, verified session for each request. It
+    // needs a written result even when the planner emits only a done line.
+    let bar_summary = verified
+        && c.cfg.platform.as_deref() == Some("linux")
+        && a.mode == Mode::DryRun
+        && std::env::var("FREEFALL_BAR_SUMMARY").as_deref() == Ok("1");
+    let outcome = wait_for_task(&mut c, Duration::from_secs(a.seconds), bar_summary, || start.elapsed());
     // Exit: let go of anything the agent still holds (the Drop does it too,
     // for error paths; this one reports what was released).
     let released = c.release_input();
@@ -329,6 +335,7 @@ pub fn log_lines(prefix: &str, log: impl IntoIterator<Item = String>) -> Vec<Str
 fn wait_for_task<T: Transport>(
     c: &mut Client<T>,
     budget: Duration,
+    bar_summary: bool,
     mut elapsed: impl FnMut() -> Duration,
 ) -> Result<(), String> {
     let mut last_frame = Duration::ZERO;
@@ -346,8 +353,16 @@ fn wait_for_task<T: Transport>(
             return Ok(()); // Esc twice while a batch ran
         }
         match event {
+            Some(BrainEvent::TaskUpdated(t)) if bar_summary && t.origin.as_deref() == Some("model") => {}
             Some(BrainEvent::TaskUpdated(t)) => match t.state.as_str() {
-                "done" => return Ok(()),
+                "done" => {
+                    if bar_summary && c.said.is_empty() {
+                        if let Some(summary) = t.final_summary() {
+                            c.said.push(summary.to_string());
+                        }
+                    }
+                    return Ok(());
+                }
                 "stopped" => return Err("task stopped".into()),
                 _ => {}
             },
@@ -703,9 +718,55 @@ mod tests {
             // loop waits out the whole budget and says "timed out".
             let budget = Duration::from_secs(30);
             let mut clock = [0, 0, 0, 0].into_iter().map(Duration::from_secs);
-            let outcome = wait_for_task(&mut c, budget, || clock.next().unwrap_or(budget));
+            let outcome = wait_for_task(&mut c, budget, false, || clock.next().unwrap_or(budget));
             assert_eq!(outcome, Err(message.to_string()), "{client} {code}");
         }
+    }
+
+    #[test]
+    fn bar_shows_only_the_users_final_summary_when_no_say_was_sent() {
+        use crate::protocol::{encode, ev};
+        use crate::transport::mem_pair;
+        use serde_json::json;
+
+        let replies = |notes: serde_json::Value, spoken: bool, bar: bool| {
+            let (transport, mut brain) = mem_pair();
+            let mut c = Client::new(
+                ClientConfig::new("freefall-linux/0.3"),
+                transport,
+                fakes::backends(None).0,
+            );
+            let created = json!({"session": "s_1", "brain": "test"});
+            brain
+                .send_text(encode(ev::SESSION_CREATED, Some("s_1"), 0.0, 1, &created))
+                .unwrap();
+            c.start(Duration::from_secs(1)).unwrap();
+            if spoken {
+                c.said.push("already answered".into());
+            }
+            let child = json!({"task_id": 2, "state": "done", "origin":"model", "title":"other", "notes":["hidden"]});
+            let task = json!({"task_id": 1, "state":"done", "origin":"user", "title":"question", "notes":notes});
+            if bar {
+                brain
+                    .send_text(encode(ev::TASK_UPDATED, Some("s_1"), 1.0, 2, &child))
+                    .unwrap();
+            }
+            brain
+                .send_text(encode(ev::TASK_UPDATED, Some("s_1"), 2.0, 3, &task))
+                .unwrap();
+            let start = Instant::now();
+            wait_for_task(&mut c, Duration::from_secs(2), bar, || start.elapsed()).unwrap();
+            std::mem::take(&mut c.said)
+        };
+        assert_eq!(
+            replies(json!(["earlier note", "model reply"]), false, true),
+            ["model reply"]
+        );
+        assert_eq!(replies(json!("short answer"), false, true), ["short answer"]);
+        assert_eq!(replies(json!(["duplicate"]), true, true), ["already answered"]);
+        assert!(replies(json!([]), false, true).is_empty());
+        assert!(replies(json!(["internal", "  "]), false, true).is_empty());
+        assert!(replies(json!(["stay silent in the CLI"]), false, false).is_empty());
     }
 
     #[test]
@@ -739,7 +800,7 @@ mod tests {
             // The first read reaches the one-second refresh boundary.
             let budget = Duration::from_secs(seconds);
             let mut clock = [0, 1, 1, 1].into_iter().map(Duration::from_secs);
-            let outcome = wait_for_task(&mut c, budget, || clock.next().unwrap_or(budget));
+            let outcome = wait_for_task(&mut c, budget, false, || clock.next().unwrap_or(budget));
             assert_eq!(outcome, expected);
             assert_eq!(*h.grabs.borrow(), frames);
             assert_eq!(h.ax_reads.borrow().len(), frames as usize);

@@ -15,7 +15,7 @@ int main(int argc, char **argv) {
     QGuiApplication::setDesktopFileName("freefall");
     QGuiApplication app(argc, argv);
     app.setApplicationName("freefall-bar");
-    app.setApplicationVersion("0.1.0");
+    app.setApplicationVersion("0.1.1");
     QQuickStyle::setStyle("Material");
 
     QCommandLineParser parser;
@@ -54,7 +54,8 @@ int main(int argc, char **argv) {
     const QString systemctl = "/usr/bin/systemctl";
     const bool hyprland = !qEnvironmentVariableIsEmpty("HYPRLAND_INSTANCE_SIGNATURE")
         && QGuiApplication::platformName().startsWith("wayland");
-    Session session(image, hyprland && QFileInfo(systemctl).isExecutable() ? systemctl : QString());
+    const auto client = QCoreApplication::applicationDirPath() + "/freefall-bar-client";
+    Session session(image, client, hyprland && QFileInfo(systemctl).isExecutable() ? systemctl : QString());
     QQmlApplicationEngine engine;
     QObject::connect(&desktop, &Desktop::styleChanged, &engine, &QQmlEngine::retranslate);
     engine.setInitialProperties({{"desktop", QVariant::fromValue(&desktop)},

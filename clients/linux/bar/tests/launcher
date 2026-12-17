@@ -19,7 +19,9 @@ export QT_QPA_PLATFORMTHEME=generic XDG_CURRENT_DESKTOP=generic
 unset DISPLAY WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE
 mkdir -p "$tmp/.local/bin"
 ln -s "$PWD/tests/fixture" "$tmp/.local/bin/freefall"
-build/freefall-bar &
+ln -s "$PWD/tests/fixture" "$tmp/.local/bin/freefall-bar-client"
+cp build/freefall-bar "$tmp/.local/bin/freefall-bar"
+"$tmp/.local/bin/freefall-bar" &
 pid=$!
 for i in $(seq 1 100); do
     test -S "$tmp/freefall-bar" && break

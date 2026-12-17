@@ -40,6 +40,7 @@
     "Freefall closed unexpectedly.": "Freefall tiba-tiba tertutup.",
     "Freefall timed out. Try again.": "Waktu tunggu habis. Coba lagi.",
     "Install the Freefall AppImage as ~/.local/bin/freefall first.": "Pasang AppImage Freefall di ~/.local/bin/freefall terlebih dahulu.",
+    "Freefall’s Linux client is missing. Reinstall the bar.": "Klien Linux Freefall tidak ditemukan. Pasang ulang bar.",
     "Cannot create a private Freefall session.": "Sesi privat Freefall gagal dibuat.",
     "The Freefall client exited before replying.": "Aplikasi Freefall tertutup sebelum menjawab.",
     "Cannot verify the local Freefall service.": "Layanan Freefall lokal tidak dapat diverifikasi.",

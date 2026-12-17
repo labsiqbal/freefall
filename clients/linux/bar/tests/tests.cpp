@@ -14,6 +14,7 @@ class BarTests : public QObject {
     Q_OBJECT
 
     QString fixture = QFINDTESTDATA("fixture");
+    QString nativeClient = QCoreApplication::applicationDirPath() + "/../freefall-bar-client";
 
     void capture(QQuickWindow *window, const QString &name) {
         auto dir = qEnvironmentVariable("FREEFALL_SHOTS");
@@ -30,7 +31,7 @@ private slots:
     }
 
     void onlyTheApprovedPromptRuns() {
-        Session session(fixture);
+        Session session(fixture, fixture);
         const QString input = "Literal $(pwd) & --mode drive";
         session.ask(input, "guide");
         session.allowOnce(); // Enter pressed again during startup cannot consent.
@@ -50,7 +51,7 @@ private slots:
     }
 
     void unverifiedClientCannotGetConsent() {
-        Session session(fixture);
+        Session session(fixture, fixture);
         qputenv("BAR_TEST_UNVERIFIED", "1");
         session.ask("example", "guide");
         qunsetenv("BAR_TEST_UNVERIFIED");
@@ -61,7 +62,7 @@ private slots:
     }
 
     void unknownRecipientCannotGetConsent() {
-        Session session(fixture);
+        Session session(fixture, fixture);
         qputenv("BAR_TEST_SERVICE", "an unknown service");
         session.ask("example", "guide");
         qunsetenv("BAR_TEST_SERVICE");
@@ -70,7 +71,7 @@ private slots:
     }
 
     void rejectedStepDoesNotLookSuccessful() {
-        Session session(fixture);
+        Session session(fixture, fixture);
         session.ask("no-input", "dry-run");
         QTRY_COMPARE_WITH_TIMEOUT(session.phase(), Session::Consent, 3000);
         session.allowOnce();
@@ -80,7 +81,7 @@ private slots:
     }
 
     void stopAndRunAgain() {
-        Session session(fixture);
+        Session session(fixture, fixture);
         session.ask("hold", "guide");
         QTRY_COMPARE_WITH_TIMEOUT(session.phase(), Session::Consent, 3000);
         session.allowOnce();
@@ -99,7 +100,7 @@ private slots:
     }
 
     void portalTimeoutDoesNotReplayOrConsumeConsent() {
-        Session session(fixture);
+        Session session(fixture, fixture);
         session.ask("portal-timeout", "guide");
         QTRY_COMPARE_WITH_TIMEOUT(session.phase(), Session::Consent, 3000);
         session.allowOnce();
@@ -117,7 +118,7 @@ private slots:
     }
 
     void screenWaitEndsWhenTheClientConnects() {
-        Session session(fixture);
+        Session session(fixture, fixture);
         session.ask("wait-for-reply", "guide");
         QTRY_COMPARE_WITH_TIMEOUT(session.phase(), Session::Consent, 3000);
         QVERIFY(!session.waitingForScreen());
@@ -136,7 +137,7 @@ private slots:
     }
 
     void barInteraction() {
-        Session session(fixture, fixture);
+        Session session(fixture, fixture, fixture);
         Desktop desktop;
         QQmlApplicationEngine engine;
         engine.setInitialProperties({{"desktop", QVariant::fromValue(&desktop)},
@@ -233,7 +234,7 @@ private slots:
     }
 
     void restartIsLimitedToPickerFailure() {
-        Session session(fixture, "/usr/bin/false");
+        Session session(fixture, fixture, "/usr/bin/false");
         session.restartPortal();
         QCOMPARE(session.phase(), Session::Idle);
         session.ask("provider-timeout", "guide");
@@ -279,12 +280,20 @@ private slots:
         auto previous = qgetenv("HOME");
         qputenv("HOME", home.path().toUtf8());
         qputenv("FREEFALL_EXPECT_CODEX", binary.toUtf8());
-        Session session(fixture);
+        Session session(fixture, fixture);
         session.ask("example", "guide");
         qputenv("HOME", previous);
         qunsetenv("FREEFALL_EXPECT_CODEX");
         QTRY_VERIFY_WITH_TIMEOUT(session.phase() == Session::Consent || session.phase() == Session::Error, 3500);
         QVERIFY2(session.phase() == Session::Consent, qPrintable(session.message()));
+    }
+
+    void temporaryDisplayRoundTrip_data() {
+        QTest::addColumn<QByteArray>("provider");
+        QTest::addColumn<QString>("answer");
+        QTest::newRow("spoken") << QByteArray("fake:demo")
+                                << QString("This is a dry run. I plan every click and key, and post nothing.");
+        QTest::newRow("summary-only") << QByteArray("fake:summary") << QString("The answer is 42.");
     }
 
     void temporaryDisplayRoundTrip() {
@@ -293,14 +302,22 @@ private slots:
             qEnvironmentVariable("DISPLAY") != qEnvironmentVariable("FREEFALL_XVFB") ||
             !qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY"))
             QSKIP("Use bin/test-xvfb for the isolated X11 end-to-end test.");
+        QFETCH(QByteArray, provider);
+        QFETCH(QString, answer);
         QTemporaryDir home;
         QVERIFY(home.isValid());
+        QFile script(home.filePath("reply.txt"));
+        QVERIFY(script.open(QIODevice::WriteOnly));
+        QVERIFY(script.write("done \"The answer is 42.\"\n") > 0);
+        script.close();
         auto previous = qgetenv("HOME");
         qputenv("HOME", home.path().toUtf8());
-        qputenv("FREEFALL_PROVIDER", "fake:demo");
-        Session session(qEnvironmentVariable("FREEFALL_TEST_APPIMAGE"));
+        qputenv("FREEFALL_PROVIDER", provider);
+        qputenv("FREEFALL_FAKE_SCRIPT_FILE", script.fileName().toUtf8());
+        Session session(qEnvironmentVariable("FREEFALL_TEST_APPIMAGE"), nativeClient);
         session.ask("hi", "dry-run");
         qputenv("HOME", previous);
+        qunsetenv("FREEFALL_FAKE_SCRIPT_FILE");
         qputenv("FREEFALL_PROVIDER", "chatgpt:");
         QTRY_VERIFY_WITH_TIMEOUT(session.phase() == Session::Consent || session.phase() == Session::Error, 15000);
         QVERIFY2(session.phase() == Session::Consent, qPrintable(session.message()));
@@ -308,28 +325,33 @@ private slots:
         session.allowOnce();
         QTRY_VERIFY_WITH_TIMEOUT(session.phase() == Session::Answer || session.phase() == Session::Error, 20000);
         QVERIFY2(session.phase() == Session::Answer, qPrintable(session.message()));
-        QVERIFY(session.message().contains("dry run"));
+        QCOMPARE(session.message(), answer);
         QVERIFY(!QFileInfo::exists(home.path() + "/.freefall/client-consent.json"));
     }
 
     void missingRuntimeIsActionable() {
-        Session session("/does/not/exist");
+        Session session("/does/not/exist", fixture);
         session.runDemo();
         QTRY_COMPARE_WITH_TIMEOUT(session.phase(), Session::Error, 500);
         QVERIFY(session.message().contains("Freefall"));
         session.reset();
         QCOMPARE(session.phase(), Session::Idle);
+
+        Session incomplete(fixture, "/does/not/exist");
+        incomplete.ask("test", "dry-run");
+        QCOMPARE(incomplete.phase(), Session::Error);
+        QVERIFY(incomplete.message().contains("Linux client"));
     }
 
     void emptyPromptDoesNotLaunch() {
-        Session session("/does/not/exist");
+        Session session("/does/not/exist", fixture);
         session.ask("  \t ", "guide");
         session.allowOnce();
         QCOMPARE(session.phase(), Session::Idle);
     }
 
     void unsupportedModesNeverRun() {
-        Session session("/does/not/exist");
+        Session session("/does/not/exist", fixture);
         session.ask("do something", "drive");
         session.allowOnce();
         QCOMPARE(session.phase(), Session::Idle);
@@ -338,7 +360,7 @@ private slots:
     void realOfflineDemo() {
         if (!qEnvironmentVariableIsSet("FREEFALL_TEST_APPIMAGE"))
             QSKIP("Set FREEFALL_TEST_APPIMAGE to check the official Linux AppImage.");
-        Session session(qEnvironmentVariable("FREEFALL_TEST_APPIMAGE"));
+        Session session(qEnvironmentVariable("FREEFALL_TEST_APPIMAGE"), nativeClient);
         session.runDemo();
         QTRY_VERIFY_WITH_TIMEOUT(session.phase() == Session::Answer || session.phase() == Session::Error, 8000);
         QVERIFY2(session.phase() == Session::Answer, qPrintable(session.message()));
@@ -349,7 +371,7 @@ private slots:
     void realPreflightSendsNoText() {
         if (!qEnvironmentVariableIsSet("FREEFALL_TEST_APPIMAGE"))
             QSKIP("Set FREEFALL_TEST_APPIMAGE to check the official Linux AppImage.");
-        Session session(qEnvironmentVariable("FREEFALL_TEST_APPIMAGE"));
+        Session session(qEnvironmentVariable("FREEFALL_TEST_APPIMAGE"), nativeClient);
         session.ask("example", "guide");
         QTRY_VERIFY_WITH_TIMEOUT(session.phase() == Session::Consent || session.phase() == Session::Error, 8000);
         QVERIFY2(session.phase() == Session::Consent, qPrintable(session.message()));

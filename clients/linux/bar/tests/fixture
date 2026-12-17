@@ -18,6 +18,7 @@ assert os.environ["FREEFALL_OWNER_TOKEN"]
 url = os.environ["FREEFALL_OWNER_BRAIN"]
 
 if args[0] == "brain":
+    assert "FREEFALL_BAR_SUMMARY" not in os.environ
     if "FREEFALL_EXPECT_CODEX" in os.environ:
         assert os.environ.get("FREEFALL_CODEX_BIN") == os.environ["FREEFALL_EXPECT_CODEX"]
     port = int(args[args.index("--port") + 1])
@@ -28,7 +29,10 @@ if args[0] == "brain":
         server.listen(1)
         signal.pause()
 else:
-    assert args[:3] == ["client", "--brain", url]
+    assert args[:2] == ["--brain", url]
+    if "--mode" in args:
+        want_summary = "--fake" not in args and args[args.index("--mode") + 1] == "dry-run"
+        assert (os.environ.get("FREEFALL_BAR_SUMMARY") == "1") == want_summary
     assert os.environ["FREEFALL_OWNER_TOKEN"] == (home / "owner").read_text()
     if "--text" in args and args[args.index("--text") + 1] == "portal-timeout":
         assert (home / "checked").exists() and "--yes" in args

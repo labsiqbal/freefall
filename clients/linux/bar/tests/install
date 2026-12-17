@@ -5,6 +5,7 @@ set -eu
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
+export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
 export HOME="$tmp" XDG_DATA_HOME="$tmp/share" XDG_STATE_HOME="$tmp/state"
 export PATH="$HOME/.local/bin:$PATH" QT_QPA_PLATFORM=offscreen
 export QT_QPA_PLATFORMTHEME=generic XDG_CURRENT_DESKTOP=generic
@@ -17,6 +18,8 @@ bin/install
 bin/install
 desktop-file-validate "$file"
 command -v freefall-bar
+test -x "$HOME/.local/bin/freefall-bar-client"
+cmp build/freefall-bar-client "$HOME/.local/bin/freefall-bar-client"
 freefall-bar --version
 grep -qx 'Exec=freefall-bar' "$file"
 test -e "$XDG_DATA_HOME/icons/hicolor/scalable/apps/freefall-bar.svg"
@@ -24,3 +27,4 @@ bin/uninstall
 cmp "$file" ../packaging/freefall.desktop
 test -L "$HOME/.local/bin/freefall"
 test ! -e "$HOME/.local/bin/freefall-bar"
+test ! -e "$HOME/.local/bin/freefall-bar-client"

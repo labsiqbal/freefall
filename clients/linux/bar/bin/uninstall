@@ -13,5 +13,6 @@ if [ -f "$state/previous.desktop" ]; then
 else
     rm -- "$launcher"
 fi
-rm -f -- "$HOME/.local/bin/freefall-bar" "$data/icons/hicolor/scalable/apps/freefall-bar.svg"
+rm -f -- "$HOME/.local/bin/freefall-bar" "$HOME/.local/bin/freefall-bar-client" \
+    "$data/icons/hicolor/scalable/apps/freefall-bar.svg"
 update-desktop-database "$data/applications"

@@ -68,8 +68,8 @@ QString answerText(const QString &out) {
 }
 }
 
-Session::Session(const QString &appImage, const QString &portalControl)
-    : executable(appImage), control(portalControl) {
+Session::Session(const QString &appImage, const QString &linuxClient, const QString &portalControl)
+    : executable(appImage), clientPath(linuxClient), control(portalControl) {
     for (auto *process : {&brain, &client}) {
         process->setUnixProcessParameters(QProcess::UnixProcessFlag::CreateNewSession);
         connect(process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
@@ -167,6 +167,10 @@ void Session::start(bool offline, const QString &text, const QString &requestedM
         finish(Error, tr("Install the Freefall AppImage as ~/.local/bin/freefall first."));
         return;
     }
+    if (!QFileInfo(clientPath).isExecutable()) {
+        finish(Error, tr("Freefall’s Linux client is missing. Reinstall the bar."));
+        return;
+    }
 
     // Both processes share an ephemeral home. In particular --yes must
     // never remember a GUI approval for later terminal sessions.
@@ -187,7 +191,11 @@ void Session::start(bool offline, const QString &text, const QString &requestedM
     env.insert("FREEFALL_DATA_DIR", home->path() + "/data");
     env.insert("FREEFALL_LOG_SESSIONS", "false");
     env.insert("FREEFALL_RUNS_DIR", home->path() + "/runs");
-    client.setProcessEnvironment(env);
+    env.remove("FREEFALL_BAR_SUMMARY");
+    auto clientEnv = env;
+    if (!offline && requestedMode == "dry-run")
+        clientEnv.insert("FREEFALL_BAR_SUMMARY", "1");
+    client.setProcessEnvironment(clientEnv);
     env.insert("FREEFALL_EXIT_WITH_APP", "1");
     // The isolated HOME must not redirect Codex to an unconfigured shim.
     // The provider still checks the selected executable's owner and mode.
@@ -214,7 +222,7 @@ void Session::start(bool offline, const QString &text, const QString &requestedM
 }
 
 void Session::launchClient(bool probe) {
-    QStringList args{"client", "--brain", url};
+    QStringList args{"--brain", url};
     if (!probe) {
         args << (demo ? "--fake" : "--yes") << "--mode" << mode << "--seconds" << "90" << "--text" << prompt;
         picking = !demo && (!qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY")
@@ -222,7 +230,7 @@ void Session::launchClient(bool probe) {
         deadline.start(240000);
         update(Running);
     }
-    client.start(executable, args);
+    client.start(clientPath, args);
 }
 
 void Session::allowOnce() {

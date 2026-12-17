@@ -19,6 +19,7 @@ if [ -f "$apps/freefall.desktop" ] && ! grep -qx 'Exec=freefall-bar' "$apps/free
     fi
     cp "$apps/freefall.desktop" "$state/previous.desktop"
 fi
+install -m 755 build/freefall-bar-client "$bin/freefall-bar-client"
 install -m 755 build/freefall-bar "$bin/freefall-bar"
 install -m 644 ../packaging/freefall.svg "$icons/freefall-bar.svg"
 install -m 644 freefall.desktop "$apps/freefall.desktop"
