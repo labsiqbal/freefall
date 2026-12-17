@@ -1,0 +1,26 @@
+#!/bin/sh
+# Exercise the installer in a throwaway home and confirm removal restores
+# a pre-existing terminal entry exactly.
+set -eu
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+export HOME="$tmp" XDG_DATA_HOME="$tmp/share" XDG_STATE_HOME="$tmp/state"
+export PATH="$HOME/.local/bin:$PATH" QT_QPA_PLATFORM=offscreen
+export QT_QPA_PLATFORMTHEME=generic XDG_CURRENT_DESKTOP=generic
+unset DISPLAY WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE
+mkdir -p "$HOME/.local/bin" "$XDG_DATA_HOME/applications"
+ln -s /usr/bin/false "$HOME/.local/bin/freefall"
+file="$XDG_DATA_HOME/applications/freefall.desktop"
+cp ../packaging/freefall.desktop "$file"
+bin/install
+bin/install
+desktop-file-validate "$file"
+command -v freefall-bar
+freefall-bar --version
+grep -qx 'Exec=freefall-bar' "$file"
+test -e "$XDG_DATA_HOME/icons/hicolor/scalable/apps/freefall-bar.svg"
+bin/uninstall
+cmp "$file" ../packaging/freefall.desktop
+test -L "$HOME/.local/bin/freefall"
+test ! -e "$HOME/.local/bin/freefall-bar"

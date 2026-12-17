@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+bin/build
+mkdir -p build/Freefall
+ln -sf ../freefall-bar.qmltypes build/Freefall/types.qmltypes
+printf 'module Freefall\ntypeinfo types.qmltypes\n' > build/Freefall/qmldir
+exec "$(qmake6 -query QT_INSTALL_BINS)/qmllint" --max-warnings 0 -I build src/*.qml

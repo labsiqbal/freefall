@@ -1,0 +1,46 @@
+#!/bin/sh
+# A second invocation should reach the first bar over a user-only socket.
+set -eu
+cd "$(dirname "$0")/.."
+bin/build
+tmp=$(mktemp -d)
+pid=
+cleanup() {
+    if [ -n "$pid" ]; then
+        kill "$pid" 2>/dev/null || true
+        wait "$pid" 2>/dev/null || true
+    fi
+    rm -rf -- "$tmp"
+}
+trap cleanup EXIT
+export HOME="$tmp" XDG_RUNTIME_DIR="$tmp" XDG_CONFIG_HOME="$tmp/config" XDG_STATE_HOME="$tmp/state"
+export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software BAR_TEST_TRACE="$tmp/trace"
+export QT_QPA_PLATFORMTHEME=generic XDG_CURRENT_DESKTOP=generic
+unset DISPLAY WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE
+mkdir -p "$tmp/.local/bin"
+ln -s "$PWD/tests/fixture" "$tmp/.local/bin/freefall"
+build/freefall-bar &
+pid=$!
+for i in $(seq 1 100); do
+    test -S "$tmp/freefall-bar" && break
+    sleep 0.05
+done
+test -S "$tmp/freefall-bar"
+build/freefall-bar
+test ! -s "$tmp/trace"
+build/freefall-bar --demo
+for i in $(seq 1 100); do
+    if grep -qs -- '--fake' "$tmp/trace"; then break; fi
+    sleep 0.05
+done
+grep -q -- '--fake' "$tmp/trace"
+if grep -q -- '--yes' "$tmp/trace"; then exit 1; fi
+build/freefall-bar --quit
+for i in $(seq 1 100); do
+    test ! -S "$tmp/freefall-bar" && break
+    sleep 0.05
+done
+test ! -S "$tmp/freefall-bar"
+wait "$pid"
+pid=
+echo "Single instance, demo and quit passed"

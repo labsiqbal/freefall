@@ -1,0 +1,15 @@
+#!/bin/sh
+# The real client must only see the empty Xvfb display. Keep its D-Bus
+# session private too, so the test cannot reach desktop portals or AT-SPI.
+set -eu
+cd "$(dirname "$0")/.."
+: "${FREEFALL_TEST_APPIMAGE:?Set FREEFALL_TEST_APPIMAGE to the Linux AppImage path}"
+runtime=$(mktemp -d)
+trap 'rm -rf -- "$runtime"' EXIT
+unset DISPLAY WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE AT_SPI_BUS_ADDRESS XAUTHORITY AUTO_DISPLAY
+export XDG_RUNTIME_DIR="$runtime" GIO_USE_VFS=local GSETTINGS_BACKEND=memory
+export XDG_SESSION_TYPE=x11 QT_QPA_PLATFORMTHEME=generic XDG_CURRENT_DESKTOP=generic
+dbus-run-session -- xvfb-run -n 100 -a -s '-screen 0 1280x800x24 -nolisten tcp' \
+    sh -ec 'test "${DISPLAY#:}" -ge 100
+        export FREEFALL_XVFB="$DISPLAY"
+        exec bin/test temporaryDisplayRoundTrip'

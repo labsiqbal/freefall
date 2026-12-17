@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
+mkdir -p "$root/build/tests"
+cd "$root/build/tests"
+qmake6 "$root/tests/bar-tests.pro"
+make -s -j3
+export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software
+export QT_QPA_PLATFORMTHEME=generic XDG_CURRENT_DESKTOP=generic
+exec ./bar-tests "$@"

@@ -1,0 +1,11 @@
+QT += core gui network testlib quick quickcontrols2
+QML_IMPORT_NAME = Freefall
+QML_IMPORT_VERSION = 1.0
+CONFIG += qmltypes c++17 testcase
+TEMPLATE = app
+TARGET = bar-tests
+INCLUDEPATH += ../src
+SOURCES += tests.cpp ../src/session.cpp ../src/desktop.cpp
+HEADERS += ../src/session.h ../src/desktop.h
+RESOURCES += ../src/resources.qrc
+LIBS += -lLayerShellQtInterface

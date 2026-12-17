@@ -1,0 +1,274 @@
+#include "session.h"
+#include "desktop.h"
+
+#include <QDir>
+#include <QFile>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QQmlApplicationEngine>
+#include <QQuickWindow>
+#include <QQuickItem>
+#include <QClipboard>
+
+class BarTests : public QObject {
+    Q_OBJECT
+
+    QString fixture = QFINDTESTDATA("fixture");
+
+    void capture(QQuickWindow *window, const QString &name) {
+        auto dir = qEnvironmentVariable("FREEFALL_SHOTS");
+        if (dir.isEmpty())
+            return;
+        QVERIFY(QDir().mkpath(dir));
+        QTest::qWait(220);
+        QVERIFY(window->grabWindow().save(dir + "/" + name + ".png"));
+    }
+
+private slots:
+    void initTestCase() {
+        qputenv("FREEFALL_PROVIDER", "chatgpt:");
+    }
+
+    void onlyTheApprovedPromptRuns() {
+        Session session(fixture);
+        const QString input = "Literal $(pwd) & --mode drive";
+        session.ask(input, "guide");
+        session.allowOnce(); // Enter pressed again during startup cannot consent.
+        QTRY_COMPARE_WITH_TIMEOUT(session.phase(), Session::Consent, 3000);
+        QVERIFY(session.recipients().contains("Test provider"));
+        session.ask("replace", "dry-run");
+        session.runDemo();
+        session.allowOnce();
+        session.allowOnce();
+        QTRY_COMPARE_WITH_TIMEOUT(session.phase(), Session::Answer, 3000);
+        QCOMPARE(session.message(), "guide\nLiteral $(pwd) & --mode drive\nsecond line");
+        session.ask("fail", "dry-run");
+        QTRY_COMPARE_WITH_TIMEOUT(session.phase(), Session::Consent, 3000);
+        session.allowOnce();
+        QTRY_COMPARE_WITH_TIMEOUT(session.phase(), Session::Error, 3000);
+        QCOMPARE(session.message(), "Portal denied access");
+    }
+
+    void unverifiedClientCannotGetConsent() {
+        Session session(fixture);
+        qputenv("BAR_TEST_UNVERIFIED", "1");
+        session.ask("example", "guide");
+        qunsetenv("BAR_TEST_UNVERIFIED");
+        QTRY_VERIFY_WITH_TIMEOUT(session.phase() != Session::Preparing, 3000);
+        QCOMPARE(session.phase(), Session::Error);
+        session.allowOnce();
+        QCOMPARE(session.phase(), Session::Error);
+    }
+
+    void unknownRecipientCannotGetConsent() {
+        Session session(fixture);
+        qputenv("BAR_TEST_SERVICE", "an unknown service");
+        session.ask("example", "guide");
+        qunsetenv("BAR_TEST_SERVICE");
+        QTRY_VERIFY_WITH_TIMEOUT(session.phase() != Session::Preparing, 3000);
+        QCOMPARE(session.phase(), Session::Error);
+    }
+
+    void rejectedStepDoesNotLookSuccessful() {
+        Session session(fixture);
+        session.ask("no-input", "dry-run");
+        QTRY_COMPARE_WITH_TIMEOUT(session.phase(), Session::Consent, 3000);
+        session.allowOnce();
+        QTRY_VERIFY_WITH_TIMEOUT(session.phase() != Session::Running, 3000);
+        QCOMPARE(session.phase(), Session::Error);
+        QVERIFY(session.message().contains("target window unavailable"));
+    }
+
+    void stopAndRunAgain() {
+        Session session(fixture);
+        session.ask("hold", "guide");
+        QTRY_COMPARE_WITH_TIMEOUT(session.phase(), Session::Consent, 3000);
+        session.allowOnce();
+        QCOMPARE(session.phase(), Session::Running);
+        QTest::qWait(90);
+        session.reset();
+        QCOMPARE(session.phase(), Session::Idle);
+        session.runDemo();
+        QTRY_COMPARE_WITH_TIMEOUT(session.phase(), Session::Answer, 3000);
+        QVERIFY(session.message().contains("offline"));
+        session.reset();
+        session.runDemo();
+        session.reset();
+        QTest::qWait(175);
+        QCOMPARE(session.phase(), Session::Idle);
+    }
+
+    void barInteraction() {
+        Session session(fixture);
+        Desktop desktop;
+        QQmlApplicationEngine engine;
+        engine.setInitialProperties({{"desktop", QVariant::fromValue(&desktop)},
+                                     {"session", QVariant::fromValue(&session)}});
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        desktop.attach(window);
+        window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        auto item = [window](const char *name) { return window->findChild<QQuickItem *>(name); };
+        auto click = [&](const char *name) {
+            auto *control = item(name);
+            QVERIFY2(control && control->isVisible() && control->isEnabled(), name);
+            auto pos = control->mapToScene(control->boundingRect().center()).toPoint();
+            QVERIFY(QRect(QPoint(), window->size()).contains(pos));
+            QTest::mouseClick(window, Qt::LeftButton, {}, pos);
+        };
+        QVERIFY(item("prompt"));
+        QVERIFY(window->height() <= 64 && window->width() <= 460);
+        QCOMPARE(window->property("mode").toString(), "dry-run");
+        capture(window, "bar");
+        click("handle");
+        QTRY_VERIFY(window->width() < 110);
+        capture(window, "mini");
+        click("handle");
+        QTRY_VERIFY(window->width() > 300);
+        click("mode");
+        QTRY_VERIFY(window->height() > 120);
+        capture(window, "menu");
+        click("guide");
+        QCOMPARE(window->property("mode").toString(), "guide");
+        click("mode");
+        click("demo");
+        QTRY_COMPARE_WITH_TIMEOUT(session.phase(), Session::Answer, 3000);
+        capture(window, "demo");
+        click("mode");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QCOMPARE(session.phase(), Session::Answer);
+        QVERIFY(!window->property("menu").toBool());
+        click("dismiss");
+        QCOMPARE(session.phase(), Session::Idle);
+        item("prompt")->setProperty("text", "Explain this message");
+        click("submit");
+        QTRY_COMPARE_WITH_TIMEOUT(session.phase(), Session::Consent, 3000);
+        capture(window, "consent");
+        QTest::keyClick(window, Qt::Key_Return);
+        QCOMPARE(session.phase(), Session::Consent);
+        click("cancel");
+        QCOMPARE(session.phase(), Session::Idle);
+        QCOMPARE(item("prompt")->property("text").toString(), "Explain this message");
+        click("submit");
+        QTRY_COMPARE_WITH_TIMEOUT(session.phase(), Session::Consent, 3000);
+        click("approve");
+        QTRY_COMPARE_WITH_TIMEOUT(session.phase(), Session::Answer, 3000);
+        capture(window, "answer");
+        click("copy");
+        QCOMPARE(QGuiApplication::clipboard()->text(), session.message());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QCOMPARE(session.phase(), Session::Idle);
+    }
+
+    void keepBarOnScreen() {
+        Desktop desktop;
+        QQuickWindow window;
+        desktop.attach(&window);
+        const auto screen = window.screen()->geometry();
+        for (int width : {425, 426}) {
+            window.resize(width, 50);
+            desktop.moveBy(-20000, -20000);
+            QCOMPARE(window.position(), screen.topLeft());
+            desktop.moveBy(20000, 20000);
+            QCOMPARE(window.geometry().bottomRight(), screen.bottomRight());
+        }
+        window.resize(426, 290);
+        QVERIFY(screen.contains(window.geometry()));
+    }
+
+    void isolatedHomeRetainsTheUsersCodex() {
+        QTemporaryDir home;
+        QVERIFY(home.isValid());
+        QVERIFY(QDir(home.path()).mkpath(".local/bin"));
+        auto binary = home.path() + "/.local/bin/codex";
+        QVERIFY(QFile::link("/usr/bin/false", binary));
+        auto previous = qgetenv("HOME");
+        qputenv("HOME", home.path().toUtf8());
+        qputenv("FREEFALL_EXPECT_CODEX", binary.toUtf8());
+        Session session(fixture);
+        session.ask("example", "guide");
+        qputenv("HOME", previous);
+        qunsetenv("FREEFALL_EXPECT_CODEX");
+        QTRY_VERIFY_WITH_TIMEOUT(session.phase() == Session::Consent || session.phase() == Session::Error, 3500);
+        QVERIFY2(session.phase() == Session::Consent, qPrintable(session.message()));
+    }
+
+    void temporaryDisplayRoundTrip() {
+        if (!qEnvironmentVariableIsSet("FREEFALL_TEST_APPIMAGE") ||
+            !qEnvironmentVariableIsSet("FREEFALL_XVFB") ||
+            qEnvironmentVariable("DISPLAY") != qEnvironmentVariable("FREEFALL_XVFB") ||
+            !qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY"))
+            QSKIP("Use bin/test-xvfb for the isolated X11 end-to-end test.");
+        QTemporaryDir home;
+        QVERIFY(home.isValid());
+        auto previous = qgetenv("HOME");
+        qputenv("HOME", home.path().toUtf8());
+        qputenv("FREEFALL_PROVIDER", "fake:demo");
+        Session session(qEnvironmentVariable("FREEFALL_TEST_APPIMAGE"));
+        session.ask("hi", "dry-run");
+        qputenv("HOME", previous);
+        qputenv("FREEFALL_PROVIDER", "chatgpt:");
+        QTRY_VERIFY_WITH_TIMEOUT(session.phase() == Session::Consent || session.phase() == Session::Error, 15000);
+        QVERIFY2(session.phase() == Session::Consent, qPrintable(session.message()));
+        QVERIFY(session.recipients().contains("computer"));
+        session.allowOnce();
+        QTRY_VERIFY_WITH_TIMEOUT(session.phase() == Session::Answer || session.phase() == Session::Error, 20000);
+        QVERIFY2(session.phase() == Session::Answer, qPrintable(session.message()));
+        QVERIFY(session.message().contains("dry run"));
+        QVERIFY(!QFileInfo::exists(home.path() + "/.freefall/client-consent.json"));
+    }
+
+    void missingRuntimeIsActionable() {
+        Session session("/does/not/exist");
+        session.runDemo();
+        QTRY_COMPARE_WITH_TIMEOUT(session.phase(), Session::Error, 500);
+        QVERIFY(session.message().contains("Freefall"));
+        session.reset();
+        QCOMPARE(session.phase(), Session::Idle);
+    }
+
+    void emptyPromptDoesNotLaunch() {
+        Session session("/does/not/exist");
+        session.ask("  \t ", "guide");
+        session.allowOnce();
+        QCOMPARE(session.phase(), Session::Idle);
+    }
+
+    void unsupportedModesNeverRun() {
+        Session session("/does/not/exist");
+        session.ask("do something", "drive");
+        session.allowOnce();
+        QCOMPARE(session.phase(), Session::Idle);
+    }
+
+    void realOfflineDemo() {
+        if (!qEnvironmentVariableIsSet("FREEFALL_TEST_APPIMAGE"))
+            QSKIP("Set FREEFALL_TEST_APPIMAGE to check the official Linux AppImage.");
+        Session session(qEnvironmentVariable("FREEFALL_TEST_APPIMAGE"));
+        session.runDemo();
+        QTRY_VERIFY_WITH_TIMEOUT(session.phase() == Session::Answer || session.phase() == Session::Error, 8000);
+        QVERIFY2(session.phase() == Session::Answer, qPrintable(session.message()));
+        QVERIFY(session.isDemo());
+        QVERIFY(session.message().contains("dry run"));
+    }
+
+    void realPreflightSendsNoText() {
+        if (!qEnvironmentVariableIsSet("FREEFALL_TEST_APPIMAGE"))
+            QSKIP("Set FREEFALL_TEST_APPIMAGE to check the official Linux AppImage.");
+        Session session(qEnvironmentVariable("FREEFALL_TEST_APPIMAGE"));
+        session.ask("example", "guide");
+        QTRY_VERIFY_WITH_TIMEOUT(session.phase() == Session::Consent || session.phase() == Session::Error, 8000);
+        QVERIFY2(session.phase() == Session::Consent, qPrintable(session.message()));
+        QVERIFY(session.recipients().contains("OpenAI"));
+        session.reset();
+        QCOMPARE(session.phase(), Session::Idle);
+        session.allowOnce();
+        QCOMPARE(session.phase(), Session::Idle);
+    }
+};
+
+QTEST_MAIN(BarTests)
+#include "tests.moc"
