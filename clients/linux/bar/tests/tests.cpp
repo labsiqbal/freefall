@@ -98,8 +98,45 @@ private slots:
         QCOMPARE(session.phase(), Session::Idle);
     }
 
-    void barInteraction() {
+    void portalTimeoutDoesNotReplayOrConsumeConsent() {
         Session session(fixture);
+        session.ask("portal-timeout", "guide");
+        QTRY_COMPARE_WITH_TIMEOUT(session.phase(), Session::Consent, 3000);
+        session.allowOnce();
+        QTRY_VERIFY_WITH_TIMEOUT(session.phase() != Session::Running, 3000);
+        QVERIFY2(session.message().contains("screen", Qt::CaseInsensitive), qPrintable(session.message()));
+        QCOMPARE(session.phase(), Session::PortalTimeout);
+        QVERIFY(!session.canRestartPortal());
+        session.restartPortal();
+        QCOMPARE(session.phase(), Session::PortalTimeout);
+        session.ask("provider-timeout", "guide");
+        QTRY_COMPARE_WITH_TIMEOUT(session.phase(), Session::Consent, 3000);
+        session.allowOnce();
+        QTRY_COMPARE_WITH_TIMEOUT(session.phase(), Session::Error, 3000);
+        QCOMPARE(session.message(), "provider: I/O error: timed out");
+    }
+
+    void screenWaitEndsWhenTheClientConnects() {
+        Session session(fixture);
+        session.ask("wait-for-reply", "guide");
+        QTRY_COMPARE_WITH_TIMEOUT(session.phase(), Session::Consent, 3000);
+        QVERIFY(!session.waitingForScreen());
+        const auto before = qgetenv("XDG_SESSION_TYPE");
+        qputenv("XDG_SESSION_TYPE", "wayland");
+        session.allowOnce();
+        if (before.isNull())
+            qunsetenv("XDG_SESSION_TYPE");
+        else
+            qputenv("XDG_SESSION_TYPE", before);
+        QVERIFY(session.waitingForScreen());
+        QTRY_VERIFY_WITH_TIMEOUT(!session.waitingForScreen(), 3000);
+        QCOMPARE(session.phase(), Session::Running);
+        session.reset();
+        QVERIFY(!session.waitingForScreen());
+    }
+
+    void barInteraction() {
+        Session session(fixture, fixture);
         Desktop desktop;
         QQmlApplicationEngine engine;
         engine.setInitialProperties({{"desktop", QVariant::fromValue(&desktop)},
@@ -115,8 +152,11 @@ private slots:
         auto click = [&](const char *name) {
             auto *control = item(name);
             QVERIFY2(control && control->isVisible() && control->isEnabled(), name);
+            // Switching between Retry and the confirmation changes Row's
+            // implicit width. Finish its layout before mapping the next click.
+            control->parentItem()->ensurePolished();
             auto pos = control->mapToScene(control->boundingRect().center()).toPoint();
-            QVERIFY(QRect(QPoint(), window->size()).contains(pos));
+            QVERIFY2(QRect(QPoint(), window->size()).contains(pos), name);
             QTest::mouseClick(window, Qt::LeftButton, {}, pos);
         };
         QVERIFY(item("prompt"));
@@ -161,6 +201,57 @@ private slots:
         QCOMPARE(QGuiApplication::clipboard()->text(), session.message());
         QTest::keyClick(window, Qt::Key_Escape);
         QCOMPARE(session.phase(), Session::Idle);
+        item("prompt")->setProperty("text", "portal-timeout");
+        click("submit");
+        QTRY_COMPARE_WITH_TIMEOUT(session.phase(), Session::Consent, 3000);
+        click("approve");
+        QTRY_VERIFY_WITH_TIMEOUT(session.phase() != Session::Running, 3000);
+        QCOMPARE(item("prompt")->property("text").toString(), "portal-timeout");
+        QVERIFY(item("retry") && item("retry")->isVisible());
+        QVERIFY(item("restartPortal") && item("restartPortal")->isVisible());
+        capture(window, "timeout");
+        click("restartPortal");
+        QCOMPARE(session.phase(), Session::PortalTimeout);
+        capture(window, "restart");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QCOMPARE(session.phase(), Session::PortalTimeout);
+        click("retry");
+        QTRY_COMPARE_WITH_TIMEOUT(session.phase(), Session::Consent, 3000);
+        click("cancel");
+        QCOMPARE(item("prompt")->property("text").toString(), "portal-timeout");
+        click("submit");
+        QTRY_COMPARE_WITH_TIMEOUT(session.phase(), Session::Consent, 3000);
+        click("approve");
+        QTRY_COMPARE_WITH_TIMEOUT(session.phase(), Session::PortalTimeout, 3000);
+        click("restartPortal");
+        click("confirmRestart");
+        QTRY_COMPARE_WITH_TIMEOUT(session.phase(), Session::Idle, 3000);
+        QCOMPARE(item("prompt")->property("text").toString(), "portal-timeout");
+        click("submit");
+        QTRY_COMPARE_WITH_TIMEOUT(session.phase(), Session::Consent, 3000);
+        click("cancel");
+    }
+
+    void restartIsLimitedToPickerFailure() {
+        Session session(fixture, "/usr/bin/false");
+        session.restartPortal();
+        QCOMPARE(session.phase(), Session::Idle);
+        session.ask("provider-timeout", "guide");
+        QTRY_COMPARE_WITH_TIMEOUT(session.phase(), Session::Consent, 3000);
+        session.allowOnce();
+        QTRY_COMPARE_WITH_TIMEOUT(session.phase(), Session::Error, 3000);
+        QVERIFY(!session.canRestartPortal());
+        session.ask("portal-timeout", "guide");
+        QTRY_COMPARE_WITH_TIMEOUT(session.phase(), Session::Consent, 3000);
+        session.allowOnce();
+        QTRY_COMPARE_WITH_TIMEOUT(session.phase(), Session::PortalTimeout, 3000);
+        QVERIFY(session.canRestartPortal());
+        session.restartPortal();
+        QCOMPARE(session.phase(), Session::RestartingPortal);
+        session.ask("must not run", "guide");
+        session.allowOnce();
+        QTRY_COMPARE_WITH_TIMEOUT(session.phase(), Session::Error, 3000);
+        QVERIFY(session.message().contains("restart"));
     }
 
     void keepBarOnScreen() {

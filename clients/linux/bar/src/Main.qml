@@ -19,9 +19,14 @@ Window {
     property bool menu: false
     property string mode: "dry-run"
     readonly property bool pending: root.session.phase === Session.Consent
-    readonly property bool working: root.session.phase === Session.Preparing || root.session.phase === Session.Running
-    readonly property bool response: root.session.phase === Session.Answer || root.session.phase === Session.Error
-    readonly property bool error: root.session.phase === Session.Error
+    readonly property bool restarting: root.session.phase === Session.RestartingPortal
+    readonly property bool working: root.session.phase === Session.Preparing || root.session.phase === Session.Running || restarting
+    readonly property bool portalTimeout: root.session.phase === Session.PortalTimeout
+    property bool confirmRestart: false
+    readonly property bool response: root.session.phase === Session.Answer || error
+    readonly property bool error: root.session.phase === Session.Error || portalTimeout
+    onMenuChanged: confirmRestart = false
+    onMiniChanged: confirmRestart = false
     readonly property color accent: root.desktop.accent
     readonly property color bg: root.desktop.background
     readonly property color fg: root.desktop.foreground
@@ -63,6 +68,7 @@ Window {
     Connections {
         target: root.session
         function onChanged() {
+            root.confirmRestart = false
             if (root.session.phase === Session.Answer && !root.session.isDemo) input.clear()
             if (root.session.phase === Session.Idle) input.forceActiveFocus()
             if (root.response) {
@@ -76,6 +82,7 @@ Window {
         sequence: "Escape"
         onActivated: {
             if (root.menu) root.menu = false
+            else if (root.confirmRestart) root.confirmRestart = false
             else if (root.response || root.pending || root.working) root.dismiss()
             else if (!root.mini) root.collapse()
             else root.close()
@@ -285,12 +292,15 @@ Window {
                 width: parent.width
                 Label {
                     Layout.fillWidth: true
-                    text: root.error ? qsTr("Couldn’t complete the request") : root.session.isDemo ? qsTr("Offline demo") : "Freefall"
+                    text: root.confirmRestart ? qsTr("Restart screen sharing?")
+                        : root.portalTimeout ? qsTr("Screen sharing timed out")
+                        : root.error ? qsTr("Couldn’t complete the request") : root.session.isDemo ? qsTr("Offline demo") : "Freefall"
                     font.weight: Font.Bold
                     color: root.error ? root.danger : root.accent
                 }
                 Action {
                     objectName: "copy"
+                    visible: !root.portalTimeout
                     glyph: copied.running ? "check" : "copy"
                     Accessible.name: qsTr("Copy reply")
                     onClicked: { root.desktop.copy(root.session.message); copied.restart() }
@@ -314,12 +324,46 @@ Window {
                     selectionColor: root.accent
                     selectedTextColor: root.bg
                     textFormat: TextEdit.PlainText
-                    text: root.session.message
+                    text: root.confirmRestart
+                        ? qsTr("Restarting the Hyprland portal will end other active screen shares. Your question will stay here. Press Enter afterwards to try again.")
+                        : root.session.message
                     wrapMode: TextEdit.Wrap
                     font.family: root.family
                     font.pixelSize: 14
                     readOnly: true
                     selectByMouse: true
+                }
+            }
+            Row {
+                visible: root.portalTimeout
+                anchors.right: parent.right
+                spacing: 6
+                Action {
+                    objectName: "restartPortal"
+                    visible: root.session.canRestartPortal && !root.confirmRestart
+                    text: qsTr("Restart sharing…")
+                    onClicked: root.confirmRestart = true
+                }
+                Action {
+                    objectName: "retry"
+                    visible: !root.confirmRestart
+                    enabled: !!input.text.trim()
+                    primary: true
+                    text: qsTr("Try again")
+                    onClicked: root.submit()
+                }
+                Action {
+                    visible: root.confirmRestart
+                    text: qsTr("Cancel")
+                    onClicked: root.confirmRestart = false
+                }
+                Action {
+                    objectName: "confirmRestart"
+                    visible: root.confirmRestart && root.session.canRestartPortal
+                    primary: true
+                    tint: root.danger
+                    text: qsTr("Restart")
+                    onClicked: root.session.restartPortal()
                 }
             }
         }
@@ -396,7 +440,9 @@ Window {
                 Layout.fillWidth: true
                 Layout.leftMargin: 8
                 visible: root.working
-                text: root.session.isDemo ? qsTr("Running offline demo…")
+                text: root.restarting ? qsTr("Restarting screen sharing…")
+                    : root.session.waitingForScreen ? qsTr("Waiting for screen access…")
+                    : root.session.isDemo ? qsTr("Running offline demo…")
                     : root.session.phase === Session.Preparing ? qsTr("Checking connection…") : qsTr("Waiting for Freefall…")
                 elide: Text.ElideRight
             }

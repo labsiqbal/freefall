@@ -68,7 +68,8 @@ QString answerText(const QString &out) {
 }
 }
 
-Session::Session(const QString &appImage) : executable(appImage) {
+Session::Session(const QString &appImage, const QString &portalControl)
+    : executable(appImage), control(portalControl) {
     for (auto *process : {&brain, &client}) {
         process->setUnixProcessParameters(QProcess::UnixProcessFlag::CreateNewSession);
         connect(process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
@@ -81,6 +82,25 @@ Session::Session(const QString &appImage) : executable(appImage) {
         finish(Error, detail.isEmpty() ? tr("Freefall closed unexpectedly.") : detail);
     });
     connect(&client, &QProcess::finished, this, &Session::clientFinished);
+    // On Wayland the real client opens the picker before connecting to
+    // the brain. Leave stdout intact for the final ownership check.
+    connect(&client, &QProcess::readyReadStandardOutput, this, [this] {
+        if (waitingForScreen() && client.peek(8).startsWith("session ")) {
+            picking = false;
+            emit changed();
+        }
+    });
+    restart.setUnixProcessParameters(QProcess::UnixProcessFlag::CreateNewSession);
+    connect(&restart, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart)
+            finish(Error, tr("Could not restart screen sharing. Your question is still in the bar."));
+    });
+    connect(&restart, &QProcess::finished, this, [this](int status, QProcess::ExitStatus how) {
+        if (status == 0 && how == QProcess::NormalExit)
+            reset();
+        else
+            finish(Error, tr("Could not restart screen sharing. Your question is still in the bar."));
+    });
     deadline.setSingleShot(true);
     connect(&deadline, &QTimer::timeout, this, [this] {
         if (state == Consent)
@@ -102,6 +122,7 @@ Session::Session(const QString &appImage) : executable(appImage) {
 }
 
 Session::~Session() {
+    stop(restart);
     stop(client);
     stop(brain);
 }
@@ -114,6 +135,7 @@ void Session::update(Phase phase) {
 void Session::finish(Phase phase, const QString &message) {
     deadline.stop();
     retry.stop();
+    stop(restart);
     stop(client);
     stop(brain);
     home.reset();
@@ -138,7 +160,7 @@ void Session::runDemo() {
 }
 
 void Session::start(bool offline, const QString &text, const QString &requestedMode) {
-    if (state == Preparing || state == Running || state == Consent)
+    if (state == Preparing || state == Running || state == Consent || state == RestartingPortal)
         return;
     demo = offline;
     if (!QFileInfo(executable).isExecutable()) {
@@ -195,6 +217,8 @@ void Session::launchClient(bool probe) {
     QStringList args{"client", "--brain", url};
     if (!probe) {
         args << (demo ? "--fake" : "--yes") << "--mode" << mode << "--seconds" << "90" << "--text" << prompt;
+        picking = !demo && (!qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY")
+                            || qEnvironmentVariable("XDG_SESSION_TYPE") == "wayland");
         deadline.start(240000);
         update(Running);
     }
@@ -206,10 +230,26 @@ void Session::allowOnce() {
         launchClient(false);
 }
 
+void Session::restartPortal() {
+    if (!canRestartPortal())
+        return;
+    // The user confirms this separately. Restart only the user service,
+    // then return to the editor without submitting or approving anything.
+    update(RestartingPortal);
+    deadline.start(15000);
+    restart.setProcessEnvironment(QProcessEnvironment::systemEnvironment());
+    restart.start(control, {"--user", "restart", "xdg-desktop-portal-hyprland.service"});
+}
+
 void Session::clientFinished(int status, QProcess::ExitStatus how) {
     const auto out = QString::fromUtf8(client.readAllStandardOutput());
     const auto detail = errorText(client.readAllStandardError());
     if (status != 0 || how != QProcess::NormalExit) {
+        if (state == Running && !demo && out.trimmed().isEmpty()
+            && detail == "portal: I/O error: timed out") {
+            finish(PortalTimeout, tr("The screen picker didn’t respond. Try again, then choose a screen when prompted."));
+            return;
+        }
         finish(Error, detail.isEmpty() ? tr("The Freefall client exited before replying.") : detail);
         return;
     }

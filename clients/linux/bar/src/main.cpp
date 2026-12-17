@@ -50,7 +50,11 @@ int main(int argc, char **argv) {
     if (!QFileInfo::exists(image))
         image = QStandardPaths::findExecutable("freefall");
     Desktop desktop;
-    Session session(image);
+    // Only offer the Hyprland-specific repair in a Hyprland session.
+    const QString systemctl = "/usr/bin/systemctl";
+    const bool hyprland = !qEnvironmentVariableIsEmpty("HYPRLAND_INSTANCE_SIGNATURE")
+        && QGuiApplication::platformName().startsWith("wayland");
+    Session session(image, hyprland && QFileInfo(systemctl).isExecutable() ? systemctl : QString());
     QQmlApplicationEngine engine;
     QObject::connect(&desktop, &Desktop::styleChanged, &engine, &QQmlEngine::retranslate);
     engine.setInitialProperties({{"desktop", QVariant::fromValue(&desktop)},

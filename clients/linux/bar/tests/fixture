@@ -10,6 +10,9 @@ args = sys.argv[1:]
 if trace := os.getenv("BAR_TEST_TRACE"):
     with open(trace, "a") as stream:
         print(*args, file=stream)
+if args[:1] == ["--user"]:
+    assert args == ["--user", "restart", "xdg-desktop-portal-hyprland.service"]
+    sys.exit(0)
 home = Path.home()
 assert os.environ["FREEFALL_OWNER_TOKEN"]
 url = os.environ["FREEFALL_OWNER_BRAIN"]
@@ -27,6 +30,12 @@ if args[0] == "brain":
 else:
     assert args[:3] == ["client", "--brain", url]
     assert os.environ["FREEFALL_OWNER_TOKEN"] == (home / "owner").read_text()
+    if "--text" in args and args[args.index("--text") + 1] == "portal-timeout":
+        assert (home / "checked").exists() and "--yes" in args
+        sys.exit("error: portal: I/O error: timed out")
+    if "--text" in args and args[args.index("--text") + 1] == "wait-for-reply":
+        print("session demo with test provider", flush=True)
+        signal.pause()
     if not os.getenv("BAR_TEST_UNVERIFIED"):
         print("brain verified: it is the brain this launch started")
     if "--text" not in args:
@@ -48,6 +57,8 @@ else:
             sys.exit(0)
         if text == "fail":
             sys.exit("error: Portal denied access")
+        if text == "provider-timeout":
+            sys.exit("error: provider: I/O error: timed out")
         print("say: " + args[args.index("--mode") + 1])
         print("say: " + text)
         print("second line")

@@ -16,17 +16,22 @@ class Session final : public QObject {
     Q_PROPERTY(QString message READ message NOTIFY changed)
     Q_PROPERTY(QString recipients READ recipients NOTIFY changed)
     Q_PROPERTY(bool isDemo READ isDemo NOTIFY changed)
+    Q_PROPERTY(bool canRestartPortal READ canRestartPortal NOTIFY changed)
+    Q_PROPERTY(bool waitingForScreen READ waitingForScreen NOTIFY changed)
 
 public:
-    enum Phase { Idle, Preparing, Consent, Running, Answer, Error };
+    enum Phase { Idle, Preparing, Consent, Running, Answer, Error, PortalTimeout, RestartingPortal };
     Q_ENUM(Phase)
-    explicit Session(const QString &appImage);
+    explicit Session(const QString &appImage, const QString &portalControl = {});
     ~Session() override;
 
     Phase phase() const { return state; }
     QString message() const { return reply; }
     QString recipients() const { return services; }
     bool isDemo() const { return demo; }
+    bool canRestartPortal() const { return state == PortalTimeout && !control.isEmpty(); }
+    bool waitingForScreen() const { return state == Running && picking; }
+    Q_INVOKABLE void restartPortal();
     Q_INVOKABLE void ask(const QString &text, const QString &mode);
     Q_INVOKABLE void runDemo();
     Q_INVOKABLE void allowOnce();
@@ -42,12 +47,13 @@ private:
     void finish(Phase phase, const QString &message = {});
     void update(Phase phase);
 
-    QString executable, prompt, mode, url;
+    QString executable, control, prompt, mode, url;
     std::unique_ptr<QTemporaryDir> home;
-    QProcess brain, client;
+    QProcess brain, client, restart;
     QTimer retry, deadline;
     quint16 port = 0;
     Phase state = Idle;
     QString reply, services;
     bool demo = false;
+    bool picking = false;
 };

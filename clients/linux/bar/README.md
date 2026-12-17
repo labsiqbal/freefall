@@ -57,6 +57,16 @@ run `bin/uninstall`. This restores the previous user launcher when present.
 | Esc | Cancel the task or dismiss the panel, then collapse the bar |
 | Ctrl+Q | Quit and stop the bar's processes |
 
+### If screen sharing times out
+
+When **Waiting for screen access** appears, choose a screen in the system
+picker. If the picker times out, **Try again** keeps your question and
+asks for approval again. On Hyprland, **Restart sharing…** opens a
+confirmation before restarting the current user's Hyprland portal. This
+ends other active screen shares, so finish those first. After a restart
+press **Enter**, review the recipients and choose **Share once**. Freefall
+never resends the request automatically.
+
 ## How the bar connects
 
 Each request starts an isolated local service on a fresh loopback port.
